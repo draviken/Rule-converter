@@ -1,0 +1,13 @@
+# Mixed ruleset covering all 6 rule types (folded dir -> dist/<client>/Google/)
+DOMAIN,g.co
+DOMAIN,mail.google.com          # Covered by google.com suffix
+DOMAIN-SUFFIX,google.com
+DOMAIN-SUFFIX,gstatic.com
+DOMAIN-SUFFIX,youtube.com
+DOMAIN-KEYWORD,googleapis
+DOMAIN-WILDCARD,edge-*.google.com
+
+# Adjacent /24 blocks collapse into 8.8.8.0/23
+IP-CIDR,8.8.8.0/24,no-resolve
+IP-CIDR,8.8.9.0/24,no-resolve
+IP-CIDR6,2001:4860:4860::/48,no-resolve

@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+          - { goos: windows, goarch: arm64 }
+    env:
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Build and package
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          epoch="$(git log -1 --format=%ct)"
+          bin=rulec
+          [ "${GOOS}" = windows ] && bin=rulec.exe
+
+          stage="$(mktemp -d)"
+          go build -trimpath \
+            -ldflags "-s -w -X github.com/draviken/Rule-converter/internal/version.Version=${version}" \
+            -o "${stage}/${bin}" ./cmd/rulec
+          cp LICENSE README.md README.zh-CN.md "${stage}/"
+
+          mkdir -p dist
+          name="rulec_${version}_${GOOS}_${GOARCH}"
+          if [ "${GOOS}" = windows ]; then
+            (cd "${stage}" && TZ=UTC zip -X -q "${GITHUB_WORKSPACE}/dist/${name}.zip" "${bin}" LICENSE README.md README.zh-CN.md)
+          else
+            tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${epoch}" \
+              -czf "dist/${name}.tar.gz" -C "${stage}" "${bin}" LICENSE README.md README.zh-CN.md
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rulec-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: rulec-*
+          merge-multiple: true
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -- * > checksums.txt
+          flags=()
+          case "${GITHUB_REF_NAME}" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "${GITHUB_REF_NAME}" ./* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --verify-tag \
+            "${flags[@]}"
